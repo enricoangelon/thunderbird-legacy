@@ -1,0 +1,17 @@
+name: Probe macOS runners
+on:
+  push:
+    branches: [probe-runners]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-15-intel, macos-14, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
+          xcode-select -p; xcrun --sdk macosx --show-sdk-version; ls /Applications | grep -i xcode
+          df -h /
