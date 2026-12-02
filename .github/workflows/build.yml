@@ -37,7 +37,9 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26
+    # macos-15 has far more capacity than macos-26; scripts/macos-sdk.sh
+    # downloads the SDK Mozilla pins when the runner's Xcode SDK is too old.
+    runs-on: macos-15
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
@@ -90,6 +92,9 @@ jobs:
           rustup default "$RUST_VERSION"
           brew install nasm || true
           python3 ./mach --no-interactive bootstrap --application-choice "Firefox for Desktop"
+
+      - name: macOS SDK
+        run: echo "MACOS_SDK_PATH=$(scripts/macos-sdk.sh "$RUNNER_TEMP/src")" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: ${{ runner.temp }}/src

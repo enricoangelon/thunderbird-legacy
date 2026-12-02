@@ -21,7 +21,7 @@ that combine them.
 |---|---|
 | Thunderbird | 153.8.0esr (`THUNDERBIRD_153_8_0esr_RELEASE`) |
 | Gecko compatibility patches | from [Momiji](https://github.com/aobaharuki2005/firefox) `v153.8.0esr-mj` |
-| Builds on | GitHub Actions, `macos-26`, cross-compiled to x86_64 |
+| Builds on | GitHub Actions, `macos-15` (Apple Silicon), cross-compiled to x86_64 |
 | Tested on a real 10.13 Mac | **not yet** — please report results in an issue |
 
 Each release is checked so that every program file is x86_64, declares macOS 10.13
@@ -79,7 +79,7 @@ about it from an issue, while the last good build stays available.
 | `patches/comm/0001-momiji-vendored-rust.patch` | Generated: Momiji's Rust crate changes, mirrored into Thunderbird's own vendored crates |
 | `patches/comm/01xx-*.patch` | Our Thunderbird changes |
 | `mozconfig` | Build configuration (target 10.13, x86_64) |
-| `scripts/` | `fetch-source`, `apply-patches`, `import-momiji`, `update-upstream`, `verify-macho` |
+| `scripts/` | `fetch-source`, `apply-patches`, `import-momiji`, `update-upstream`, `macos-sdk`, `verify-macho` |
 
 `apply-patches.sh` also refreshes `comm/rust/checksums.json`. Thunderbird's build
 checks that file against Gecko's `Cargo.lock`, which the Momiji patch changes. A
@@ -96,6 +96,7 @@ scripts/apply-patches.sh
 cd src
 rustup toolchain install 1.90.0 --target x86_64-apple-darwin && rustup default 1.90.0
 ./mach --no-interactive bootstrap --application-choice "Firefox for Desktop"
+export MACOS_SDK_PATH="$(../scripts/macos-sdk.sh .)"   # downloads the pinned SDK if Xcode's is too old
 MOZCONFIG=$PWD/../mozconfig ./mach build && MOZCONFIG=$PWD/../mozconfig ./mach package
 ../scripts/verify-macho.sh obj-thunderbird/dist/*/*.app   # or mount the .dmg in obj-thunderbird/dist
 ```

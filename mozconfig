@@ -12,7 +12,8 @@ mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-thunderbird
 # (cross-compiles to x86_64).
 ac_add_options --target=x86_64-apple-darwin
 export MACOSX_DEPLOYMENT_TARGET=10.13
-ac_add_options --with-macos-sdk="$(xcrun --sdk macosx --show-sdk-path)"
+# MACOS_SDK_PATH comes from scripts/macos-sdk.sh when Xcode's SDK is too old.
+ac_add_options --with-macos-sdk="${MACOS_SDK_PATH:-$(xcrun --sdk macosx --show-sdk-path)}"
 
 # Apple's new linker (Xcode 15+) mishandles old deployment targets; the patched
 # configure accepts ld64 and we ask for the classic one explicitly.
