@@ -1,0 +1,219 @@
+name: Build
+
+# Builds Thunderbird for macOS 10.13 from upstream.env + patches/.
+#
+# - Pull requests and pushes: build and keep the app as a workflow artifact.
+# - Push to main, or a manual run with "publish": also publish a GitHub release.
+# - Run by the update workflow with "automerge": on success, merge that
+#   update's pull request and publish the release. A failed build never reaches
+#   main, so main always points at upstream sources that are known to build.
+
+on:
+  push:
+    branches: [main]
+    paths: [upstream.env, mozconfig, patches/**, scripts/**, .github/workflows/build.yml]
+  pull_request:
+    paths: [upstream.env, mozconfig, patches/**, scripts/**, .github/workflows/build.yml]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub release when the build passes
+        type: boolean
+        default: false
+      automerge:
+        description: Pull request number to merge when the build passes (used by the update workflow)
+        type: string
+        default: ""
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.90.0" # the version Momiji builds the same patches with
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read upstream.env
+        id: up
+        run: |
+          source upstream.env
+          v="${COMM_TAG#THUNDERBIRD_}"; v="${v%_RELEASE}"; v="${v//_/.}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "comm_tag=$COMM_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Free disk space
+        run: |
+          df -h /
+          # Keep only the selected Xcode; drop simulators and other SDKs.
+          current="$(xcode-select -p | sed 's|/Contents/Developer||')"
+          for x in /Applications/Xcode*.app; do
+            [ "$x" = "$current" ] || sudo rm -rf "$x" &
+          done
+          sudo rm -rf ~/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator \
+            /usr/local/share/android-sdk ~/Library/Android "$ANDROID_HOME" &
+          wait
+          df -h /
+
+      - name: Fetch sources
+        run: scripts/fetch-source.sh "$RUNNER_TEMP/src"
+
+      - name: Apply patches
+        run: scripts/apply-patches.sh "$RUNNER_TEMP/src"
+
+      - name: Restore toolchains
+        uses: actions/cache@v4
+        with:
+          path: ~/.mozbuild
+          key: mozbuild-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.env') }}
+          restore-keys: mozbuild-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: sccache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: sccache-${{ runner.os }}-
+
+      - name: Install toolchains
+        working-directory: ${{ runner.temp }}/src
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-apple-darwin
+          rustup default "$RUST_VERSION"
+          brew install nasm || true
+          python3 ./mach --no-interactive bootstrap --application-choice "Firefox for Desktop"
+
+      - name: Build
+        working-directory: ${{ runner.temp }}/src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/mozconfig
+          MOZ_NOSPAM: 1
+        run: |
+          ./mach build
+          ./mach package
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: sccache-${{ runner.os }}-${{ github.run_id }}
+
+      - name: Check every binary loads on macOS 10.13
+        id: pkg
+        run: |
+          dist="$RUNNER_TEMP/src/obj-thunderbird/dist"
+          dmg="$(ls "$dist"/*.mac.dmg | head -1)"
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -noverify -readonly -mountpoint "$mnt" "$dmg"
+          app="$(ls -d "$mnt"/*.app | head -1)"
+          mkdir -p out
+          ditto "$app" "out/$(basename "$app")"
+          hdiutil detach "$mnt"
+          scripts/verify-macho.sh "out/$(basename "$app")" 10.13
+          name="thunderbird-legacy-${{ steps.up.outputs.version }}-macos10.13-x86_64"
+          cp "$dmg" "out/$name.dmg"
+          (cd out && ditto -c -k --keepParent "$(basename "$app")" "$name.zip" && shasum -a 256 "$name".* > SHA256SUMS)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test (starts the app under Rosetta on this runner)
+        continue-on-error: true
+        run: |
+          softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          app="$(ls -d out/*.app | head -1)"
+          bin="$app/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)"
+          "$bin" --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.name }}
+          path: |
+            out/*.dmg
+            out/*.zip
+            out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+    outputs:
+      version: ${{ steps.up.outputs.version }}
+      comm_tag: ${{ steps.up.outputs.comm_tag }}
+      name: ${{ steps.pkg.outputs.name }}
+
+  release:
+    needs: build
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.automerge != ''))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Merge the update pull request
+        if: inputs.automerge != ''
+        run: |
+          gh pr merge "${{ inputs.automerge }}" --squash --delete-branch
+          echo "TARGET=$(gh pr view "${{ inputs.automerge }}" --json mergeCommit -q .mergeCommit.oid)" >> "$GITHUB_ENV"
+          gh issue list --label upstream-update-failed --state open --json number -q '.[].number' |
+            xargs -r -n1 gh issue close --comment "Fixed: ${{ needs.build.outputs.comm_tag }} builds (run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: out
+
+      - name: Publish release
+        run: |
+          target="${TARGET:-${{ github.sha }}}"
+          # v<thunderbird version>-<n>: n counts rebuilds of the same upstream version.
+          n=1
+          while gh release view "v$VERSION-$n" >/dev/null 2>&1; do n=$((n + 1)); done
+          tag="v$VERSION-$n"
+          source upstream.env
+          cat > notes.md <<EOF
+          Unofficial Thunderbird $VERSION build for macOS 10.13 High Sierra (Intel, x86_64).
+
+          - Thunderbird: \`$COMM_TAG\` ($COMM_COMMIT)
+          - Gecko: $GECKO_COMMIT
+          - Compatibility patches: \`patches/\` at $target (Gecko side from Momiji \`$MOMIJI_TAG\`)
+
+          Not signed or notarised by Apple: the first time, right-click the app and choose **Open**.
+          Not made or supported by MZLA/Mozilla; please report problems here, not to Thunderbird.
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create "$tag" out/* --target "$target" --title "Thunderbird $VERSION for macOS 10.13 ($tag)" --notes-file notes.md
+
+  report-failure:
+    # An update build that fails leaves its pull request open and main untouched.
+    needs: build
+    if: failure() && github.event_name == 'workflow_dispatch' && inputs.automerge != ''
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          run="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          gh pr comment "${{ inputs.automerge }}" --body "The build failed, so this update was not merged and \`main\` still builds the previous release: $run"
+          gh label create upstream-update-failed --color B60205 --description "The patch series no longer applies or builds upstream" 2>/dev/null || true
+          gh issue create --label upstream-update-failed \
+            --title "Update pull request #${{ inputs.automerge }} does not build" \
+            --body "The patches apply but the build failed: $run"

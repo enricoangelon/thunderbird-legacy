@@ -1,0 +1,5 @@
+src/
+obj-*/
+out/
+*.dmg
+.DS_Store

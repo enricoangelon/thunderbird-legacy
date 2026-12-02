@@ -1,0 +1,19 @@
+Let macOS start Thunderbird on 10.13 High Sierra.
+
+Upstream requires 10.15 in the bundle Info.plist; LaunchServices refuses to
+open the app below that. The Gecko side of the support comes from
+patches/gecko/0001-momiji-legacy-macos.patch.
+
+diff --git a/mail/app/macbuild/Contents/Info.plist.in b/mail/app/macbuild/Contents/Info.plist.in
+index 35a5436c..7f539292 100644
+--- a/mail/app/macbuild/Contents/Info.plist.in
++++ b/mail/app/macbuild/Contents/Info.plist.in
+@@ -58,7 +58,7 @@
+ 	<key>LSFileQuarantineEnabled</key>
+ 	<true/>
+ 	<key>LSMinimumSystemVersion</key>
+-	<string>10.15.0</string>
++	<string>10.13.0</string>
+ 	<key>NSSupportsAutomaticGraphicsSwitching</key>
+ 	<true/>
+ 	<key>NSRequiresAquaSystemAppearance</key>

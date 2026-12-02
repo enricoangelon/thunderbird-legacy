@@ -1,0 +1,19 @@
+Keep the upstream default for MOZ_APP_UA_NAME.
+
+Momiji sets the default application name in the User-Agent to "Firefox",
+which suits a Firefox fork. Thunderbird does not set MOZ_APP_UA_NAME itself,
+so without this patch it would identify itself as Firefox.
+
+diff --git a/toolkit/moz.configure b/toolkit/moz.configure
+index f9b9a99b15..122a3bdefb 100644
+--- a/toolkit/moz.configure
++++ b/toolkit/moz.configure
+@@ -26,7 +26,7 @@ project_flag(
+ 
+ project_flag(
+     env="MOZ_APP_UA_NAME",
+-    default="Firefox",
++    default="",
+     nargs=1,
+     help="Application name in the User Agent string",
+ )

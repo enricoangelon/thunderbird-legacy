@@ -1,0 +1,19 @@
+Record the foreign-types dependency Momiji adds to wr_glyph_rasterizer.
+
+patches/gecko/0001 adds `foreign-types = "0.5"` to
+gfx/wr/wr_glyph_rasterizer/Cargo.toml and to Gecko's Cargo.lock. Thunderbird
+builds Rust from its own lockfile, so it needs the same line or cargo stops
+with "the lock file needs to be updated but --frozen was passed".
+
+diff --git a/rust/Cargo.lock b/rust/Cargo.lock
+index 131eb127..4faf578b 100644
+--- a/rust/Cargo.lock
++++ b/rust/Cargo.lock
+@@ -7881,6 +7881,7 @@ dependencies = [
+  "dwrote",
+  "euclid",
+  "firefox-on-glean",
++ "foreign-types",
+  "freetype",
+  "glean",
+  "lazy_static",

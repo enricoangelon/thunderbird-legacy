@@ -1,0 +1,51 @@
+# Thunderbird for macOS 10.13 High Sierra (x86_64).
+# Used as MOZCONFIG by .github/workflows/build.yml and for local builds on a Mac:
+#   MOZCONFIG=$PWD/mozconfig ./mach build    (run inside src/)
+#
+# Based on the configuration Momiji builds its 10.12-10.14 release with, so the
+# patches are compiled the way they were tested.
+
+ac_add_options --enable-project=comm/mail
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-thunderbird
+
+# Target: Intel Macs, oldest macOS High Sierra. Also builds on Apple Silicon
+# (cross-compiles to x86_64).
+ac_add_options --target=x86_64-apple-darwin
+export MACOSX_DEPLOYMENT_TARGET=10.13
+ac_add_options --with-macos-sdk="$(xcrun --sdk macosx --show-sdk-path)"
+
+# Apple's new linker (Xcode 15+) mishandles old deployment targets; the patched
+# configure accepts ld64 and we ask for the classic one explicitly.
+ac_add_options --enable-linker=ld64
+export LDFLAGS="-headerpad_max_install_names -ld_classic"
+
+# Core 2 is the oldest CPU in a Mac that runs High Sierra (MacBook late 2009).
+export CFLAGS="-march=core2"
+export CXXFLAGS="-march=core2"
+# Momiji's Rust changes weak-link APIs that 10.13 lacks, using
+# #![feature(linkage)]. Stock Rust allows that with RUSTC_BOOTSTRAP.
+export RUSTC_BOOTSTRAP=1
+export RUSTFLAGS="-C target-cpu=core2 -C link-arg=-ld_classic"
+
+# Old toolchains on 10.13 cannot read newer DWARF in crash stacks.
+export MOZ_DEBUG_FLAGS="-fdebug-default-version=2 -gdwarf-2 -gfull"
+
+# sccache, when installed by `mach bootstrap` (the CI build uses it).
+if [ -x "$HOME/.mozbuild/sccache/sccache" ]; then
+  ac_add_options --with-ccache="$HOME/.mozbuild/sccache/sccache"
+fi
+
+ac_add_options --disable-debug
+ac_add_options --enable-optimize
+ac_add_options --disable-tests
+ac_add_options --disable-crashreporter   # Mozilla's crash servers do not accept unofficial builds
+ac_add_options --disable-updater         # updates come from this project's releases, not Mozilla's
+ac_add_options --disable-dmd
+ac_add_options --disable-profiling
+# Momiji ships with the content sandbox off for old macOS; we match its tested
+# configuration until the sandbox has been verified on 10.13.
+ac_add_options --disable-sandbox
+
+# No --enable-official-branding: the Thunderbird name and logo are Mozilla
+# trademarks and may not be used for unofficial builds. The app uses the
+# built-in unbranded ("Daily") artwork instead.
